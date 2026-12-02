@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema Unificado Prueba y Supabase</title>
+    <!-- Librería oficial de Supabase -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Tailwind CSS para un diseño limpio y moderno -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body class="bg-slate-100 font-sans min-h-screen text-slate-800 flex flex-col items-center justify-center p-4">
+    <!-- Contenedor Principal de la App -->
+    <div id="app" class="w-full max-w-5xl mx-auto"></div>
+
+    <script>
+        // ==========================================
+        // 1. CONFIGURACIÓN DE SUPABASE
+        // ==========================================
+        const SUPABASE_URL = 'https://elztihuhlbmriqovgcsa.supabase.co';
+        const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVsenRpaHVobGJtcmlxb3ZnY3NhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTExNDMzNTksImV4cCI6MjEwNjcxOTM1OX0.FNglCV_LQsMJALkO9y-dGjRsNpD4I8X5SFigRKFhNTQ';
+        let supabaseClient = null;
+
+        if (typeof supabase !== 'undefined' && SUPABASE_URL !== 'https://tu-proyecto.supabase.co') {
+            supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        }
+
+        // ==========================================
+        // 2. ESTADOS Y DATOS GLOBALES
+        // ==========================================
+        let globalDatosSistema = JSON.parse(localStorage.getItem('globalDatosSistema')) || {
+            codigoAdmin: 'ADMIN123'
+        };
+
+        let usuariosLocales = JSON.parse(localStorage.getItem('usuariosLocales')) || [
+            { email: 'admin@prepauco.com', contrasena: '123456', rol: 'admin' },
+            { email: 'maestro@prepauco.com', contrasena: '123456', rol: 'maestro' }
+        ];
+
+        let globalGaleriaImagenes = JSON.parse(localStorage.getItem('globalGaleriaImagenes')) || [
+            'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=500',
+            'https://images.unsplash.com/photo-1503676260728-1c00da094a0b?w=500',
+            'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?w=500'
+        ];
+
+        let globalRegistrosPlantas = JSON.parse(localStorage.getItem('globalRegistrosPlantas')) || [
+            {
+                nombreClave: 'PLT-001-ALBAHACA',
+                alturaTallo: 18.5,
+                unidadAltura: 'cm',
+                longitudTallo: 20.0,
+                unidadLongitud: 'cm',
+                colorimetria: 'Verde brillante',
+                conteoHojas: 24
+            }
+        ];
+
+        const codigoMaestroFijo = "MAESTRO2026";
+        const dominioPermitido = "@prepauco";
+        let usuarioActualGlobal = JSON.parse(sessionStorage.getItem('usuarioActual')) || null;
+        let seccionActiva = 'inicio';
+        let indiceGaleria = 0;
+        let drawerAbierto = false;
+        let modalConfigAbierto = false;
+        let modalPlantaAbierto = false;
+        let plantaEditandoIndex = null;
+        let pasoAcceso = 0;
+        let tipoRegSeleccionado = 'visitante';
+        let mensajeAcceso = { texto: '', esError: false };
+
+        function guardarTodoLocal() {
+            localStorage.setItem('globalDatosSistema', JSON.stringify(globalDatosSistema));
+            localStorage.setItem('usuariosLocales', JSON.stringify(usuariosLocales));
+            localStorage.setItem('globalGaleriaImagenes', JSON.stringify(globalGaleriaImagenes));
+            localStorage.setItem('globalRegistrosPlantas', JSON.stringify(globalRegistrosPlantas));
+            if (usuarioActualGlobal) {
+                sessionStorage.setItem('usuarioActual', JSON.stringify(usuarioActualGlobal));
+            } else {
+                sessionStorage.removeItem('usuarioActual');
+            }
+        }
+
+        // ==========================================
+        // 3. SINCRONIZACIÓN CON SUPABASE
+        // ==========================================
+        async function cargarConfiguracionSistema() {
+            if (supabaseClient) {
+                const { data, error } = await supabaseClient.from('sistema').select('clave, valor');
+                if (!error && data) {
+                    data.forEach(row => {
+                        if (row.clave === 'codigoAdmin') globalDatosSistema.codigoAdmin = row.valor;
+                        if (row.clave === 'codigoMaestro') globalDatosSistema.codigoMaestro = row.valor; // <-- Esta es la línea clave que debes agregar
+                        if (row.clave === 'textoBienvenidos') globalDatosSistema.textoBienvenidos = row.valor;
+                        if (row.clave === 'textoObjetivo') globalDatosSistema.textoObjetivo = row.valor;
+                    });
+                }
+            }
+        }
+
+        async function cargarGaleriaDeSupabase() {
+            if (supabaseClient) {
+                const { data, error } = await supabaseClient.from('galeria_imagenes').select('*');
+                if (!error && data) {
+                    globalGaleriaImagenes = data.map(img => img.url_imagen);
+                    guardarTodoLocal();
+                }
+            }
+            render();
+        }
+
+        async function cargarPlantasDeSupabase() {
+            if (supabaseClient) {
+                const { data, error } = await supabaseClient.from('plantas').select('*');
+                if (!error && data) {
+                    globalRegistrosPlantas = data.map(p => ({
+                        nombreClave: p.nombre_clave || '',
+                        alturaTallo: p.altura_tallo || 0,
+                        unidadAltura: p.unidad_altura || 'cm',
+                        longitudTallo: p.longitud_tallo || 0,
+                        unidadLongitud: p.unidad_longitud || 'cm',
+                        colorimetria: p.colorimetria || 'Sin especificar',
+                        conteoHojas: p.conteo_hojas || 0,
+                        urlFoto: p.url_foto || ''
+                    }));
+                    guardarTodoLocal();
+                }
+            }
+            render();
+        }
+
+        // Función para subir cualquier foto de tu PC o celular a Supabase Storage
+        async function subirImagenASupabase(file) {
+            if (!file) return null;
+            if (!supabaseClient) {
+                alert("No hay conexión con Supabase.");
+                return null;
+            }
+
+            const extension = file.name.split('.').pop();
+            const nombreArchivo = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${extension}`;
+
+            const { data, error } = await supabaseClient.storage
+                .from('imagenes')
+                .upload(nombreArchivo, file, { cacheControl: '3600', upsert: false });
+
+            if (error) {
+                alert("Error al subir la imagen: " + error.message);
+                return null;
+            }
+
+            const { data: urlData } = supabaseClient.storage
+                .from('imagenes')
+                .getPublicUrl(nombreArchivo);
+
+            return urlData.publicUrl;
+        }
+
+        // ==========================================
+        // 4. RENDERIZADO PRINCIPAL
+        // ==========================================
+        function renderPantallaPrincipal() {
+            const tienePermisos = tienePermisosAutorizados();
+            return `
+                <div class="flex min-h-screen w-full">
+                    <div class="flex-1 p-6 max-w-5xl mx-auto">
+                        <div class="flex flex-col md:flex-row justify-between items-center mb-6 bg-white p-4 rounded-2xl shadow-sm border border-slate-200 gap-4">
+                            <h1 class="text-xl font-bold text-slate-800">Panel del Sistema (${usuarioActualGlobal ? usuarioActualGlobal.tipo.toUpperCase() : ''})</h1>
+                            <div class="flex flex-wrap gap-2 items-center">
+                                <button onclick="cambiarSeccion('inicio')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition">Inicio</button>
+                                <button onclick="cambiarSeccion('plantas')" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-xl text-sm font-medium transition">Plantas</button>
+                                <button onclick="modalConfigAbierto = true; render();" class="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-sm font-medium transition"><i class="fa-solid fa-gear mr-1"></i> Configuración</button>
+                                <button onclick="cerrarSesion()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition">Cerrar Sesión</button>
+                            </div>
+                        </div>
+                        ${seccionActiva === 'inicio' ? renderVistaInicio(tienePermisos) : renderVistaRegistroPlantas(tienePermisos)}
+                    </div>
+                </div>
+            `;
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            app.innerHTML = '';
+            if (!usuarioActualGlobal) {
+                app.innerHTML = renderPantallaAcceso();
+            } else {
+                app.innerHTML = renderPantallaPrincipal() + (modalPlantaAbierto ? renderModalPlanta() : '') + (modalConfigAbierto ? renderModalConfig() : '');
+            }
+        }
+
+        // ==========================================
+        // MÓDULO 1: ACCESO (LOGIN / REGISTRO)
+        // ==========================================
+        function renderPantallaAcceso() {
+            const modoTexto = supabaseClient ? 'Conectado a Supabase' : 'Modo Prueba Local (Sin credenciales Supabase)';
+            return `
+                <div class="flex items-center justify-center min-h-screen p-4 w-full">
+                    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-8 border border-slate-100">
+                        <div class="text-center mb-4">
+                            <span class="text-xs font-semibold px-3 py-1 rounded-full ${supabaseClient ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${modoTexto}</span>
+                        </div>
+                        <h2 class="text-2xl font-bold text-center text-slate-800 mb-6">Sistema de Acceso</h2>
+                        ${pasoAcceso === 0 ? `
+                            <button onclick="cambiarPasoAcceso(1)" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 rounded-xl shadow-md transition mb-3">Registrarse</button>
+                            <button onclick="cambiarPasoAcceso(3)" class="w-full border-2 border-blue-600 text-blue-600 hover:bg-blue-50 font-medium py-3 rounded-xl transition">Ingresar</button>
+                        ` : ''}
+                        ${pasoAcceso === 1 ? `
+                            <p class="font-medium text-slate-700 mb-4 text-center">¿Qué tipo de cuenta deseas crear?</p>
+                            <div onclick="seleccionarTipoReg('visitante')" class="p-3.5 border rounded-xl mb-2.5 cursor-pointer hover:bg-blue-50 transition font-medium ${tipoRegSeleccionado === 'visitante' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200'}">Visitante</div>
+                            <div onclick="seleccionarTipoReg('maestro')" class="p-3.5 border rounded-xl mb-2.5 cursor-pointer hover:bg-blue-50 transition font-medium ${tipoRegSeleccionado === 'maestro' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200'}">Maestro</div>
+                            <div onclick="seleccionarTipoReg('admin')" class="p-3.5 border rounded-xl mb-4 cursor-pointer hover:bg-blue-50 transition font-medium ${tipoRegSeleccionado === 'admin' ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200'}">Administrador</div>
+                            <button onclick="cambiarPasoAcceso(0)" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium py-2.5 rounded-xl transition">Volver</button>
+                        ` : ''}
+                        ${pasoAcceso === 2 ? `
+                            <p class="font-bold text-blue-600 mb-4 text-center">Registro ${tipoRegSeleccionado.toUpperCase()}</p>
+                            <label class="text-xs font-semibold text-slate-600 mb-1 block">Correo electrónico:</label>
+                            <input type="email" id="reg-correo" placeholder="ejemplo@prepauco" class="w-full border border-slate-300 rounded-xl p-3 mb-3 focus:outline-none focus:border-blue-500">
+                            <label class="text-xs font-semibold text-slate-600 mb-1 block">Contraseña:</label>
+                            <input type="password" id="reg-pass" placeholder="Mínimo 6 caracteres" class="w-full border border-slate-300 rounded-xl p-3 mb-3 focus:outline-none focus:border-blue-500">
+                            ${tipoRegSeleccionado !== 'visitante' ? `
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Código de ${tipoRegSeleccionado === 'maestro' ? 'Maestro' : 'Administrador'}:</label>
+                                <input type="text" id="reg-codigo" placeholder="Introduce el código" class="w-full border border-slate-300 rounded-xl p-3 mb-3 focus:outline-none focus:border-blue-500">
+                            ` : ''}
+                            <div class="bg-amber-50 border border-amber-200 text-amber-800 text-xs p-3 rounded-xl mb-4 text-center">Solo se permiten correos con dominio @prepauco</div>
+                            <button onclick="ejecutarRegistro()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 rounded-xl shadow-md transition mb-2">Registrarse</button>
+                            <div class="flex justify-between text-sm mt-3">
+                                <button onclick="cambiarPasoAcceso(1)" class="text-blue-600 hover:underline font-medium">Atrás</button>
+                                <button onclick="cambiarPasoAcceso(0)" class="text-slate-600 hover:underline font-medium">Volver al Inicio</button>
+                            </div>
+                        ` : ''}
+                        ${pasoAcceso === 3 ? `
+                            <p class="font-bold text-blue-600 mb-4 text-center">Iniciar Sesión</p>
+                            <label class="text-xs font-semibold text-slate-600 mb-1 block">Correo electrónico:</label>
+                            <input type="email" id="login-correo" placeholder="correo@prepauco" class="w-full border border-slate-300 rounded-xl p-3 mb-3 focus:outline-none focus:border-blue-500">
+                            <label class="text-xs font-semibold text-slate-600 mb-1 block">Contraseña:</label>
+                            <input type="password" id="login-pass" placeholder="Tu contraseña" class="w-full border border-slate-300 rounded-xl p-3 mb-4 focus:outline-none focus:border-blue-500">
+                            <button onclick="ejecutarLogin()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 rounded-xl shadow-md transition mb-3">Ingresar</button>
+                            <button onclick="cambiarPasoAcceso(0)" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium py-2.5 rounded-xl transition">Volver</button>
+                        ` : ''}
+                        ${mensajeAcceso.texto ? `
+                            <div class="mt-4 p-3 rounded-xl text-sm text-center ${mensajeAcceso.esError ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}">${mensajeAcceso.texto}</div>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        function cambiarPasoAcceso(paso) {
+            pasoAcceso = paso;
+            mensajeAcceso = { texto: '', esError: false };
+            render();
+        }
+
+        function seleccionarTipoReg(tipo) {
+            tipoRegSeleccionado = tipo;
+            pasoAcceso = 2;
+            mensajeAcceso = { texto: '', esError: false };
+            render();
+        }
+
+        async function ejecutarRegistro() {
+            const correo = document.getElementById('reg-correo').value.trim().toLowerCase();
+            const pass = document.getElementById('reg-pass').value.trim();
+            const codigo = document.getElementById('reg-codigo') ? document.getElementById('reg-codigo').value.trim() : '';
+            
+            if (!correo || !pass) {
+                mensajeAcceso = { texto: 'Todos los campos son obligatorios', esError: true };
+                render(); return;
+            }
+            if (!correo.includes(dominioPermitido)) {
+                mensajeAcceso = { texto: `Solo se permiten correos con dominio ${dominioPermitido}`, esError: true };
+                render(); return;
+            }
+            if (pass.length < 6) {
+                mensajeAcceso = { texto: 'Mínimo 6 caracteres en contraseña', esError: true };
+                render(); return;
+            }
+            if (tipoRegSeleccionado === 'maestro' && codigo !== codigoMaestroFijo) {
+                mensajeAcceso = { texto: 'Código de Maestro incorrecto', esError: true };
+                render(); return;
+            }
+            // Valida estrictamente contra el código de administrador actualizado en la base de datos/sistema global
+            if (tipoRegSeleccionado === 'admin' && codigo !== globalDatosSistema.codigoAdmin) {
+                mensajeAcceso = { texto: 'Código de Administrador incorrecto o desactualizado', esError: true };
+                render(); return;
+            }
+
+            if (supabaseClient) {
+                const { data: existente, error: errBusqueda } = await supabaseClient.from('usuarios').select('*').eq('email', correo);
+                if (errBusqueda) {
+                    mensajeAcceso = { texto: `Error en la base de datos: ${errBusqueda.message}`, esError: true };
+                    render(); return;
+                }
+                if (existente && existente.length > 0) {
+                    mensajeAcceso = { texto: 'El correo ya está registrado en Supabase', esError: true };
+                    render(); return;
+                }
+                const { error } = await supabaseClient.from('usuarios').insert([{ email: correo, contrasena: pass, rol: tipoRegSeleccionado }]);
+                if (error) {
+                    mensajeAcceso = { texto: `Error al registrar en Supabase: ${error.message}`, esError: true };
+                    render(); return;
+                }
+            } else {
+                if (usuariosLocales.some(u => u.email === correo)) {
+                    mensajeAcceso = { texto: 'El correo ya está registrado en modo prueba', esError: true };
+                    render(); return;
+                }
+                usuariosLocales.push({ email: correo, contrasena: pass, rol: tipoRegSeleccionado });
+            }
+
+            guardarTodoLocal();
+            mensajeAcceso = { texto: 'Registro exitoso. Redirigiendo...', esError: false };
+            render();
+            setTimeout(() => cambiarPasoAcceso(3), 1500);
+        }
+
+        async function ejecutarLogin() {
+            const correo = document.getElementById('login-correo').value.trim().toLowerCase();
+            const pass = document.getElementById('login-pass').value.trim();
+
+            if (!correo || !pass) {
+                mensajeAcceso = { texto: 'Ingresa correo y contraseña', esError: true };
+                render(); return;
+            }
+
+            let usuarioEncontrado = null;
+            if (supabaseClient) {
+                // Consulta directa filtrando correo y contraseña de una vez en Supabase
+                const { data, error } = await supabaseClient
+                    .from('usuarios')
+                    .select('*')
+                    .eq('email', correo)
+                    .eq('contrasena', pass);
+
+                if (!error && data && data.length > 0) {
+                    usuarioEncontrado = data[0];
+                }
+            } else {
+                // MODO PRUEBA LOCAL
+                usuarioEncontrado = usuariosLocales.find(u => u.email.toLowerCase() === correo && u.contrasena === pass);
+            }
+
+            if (!usuarioEncontrado) {
+                mensajeAcceso = { texto: 'Correo o contraseña incorrectos', esError: true };
+                render(); return;
+            }
+
+            usuarioActualGlobal = {
+                correo: usuarioEncontrado.email,
+                tipo: usuarioEncontrado.rol
+            };
+            guardarTodoLocal();
+            mensajeAcceso = { texto: '', esError: false };
+            await cargarPlantasDeSupabase();
+        }
+
+
+        // ==========================================
+        // MÓDULO 2: PÁGINA PRINCIPAL Y PLANTAS
+        // ==========================================
+        function tienePermisosAutorizados() {
+            return usuarioActualGlobal && (usuarioActualGlobal.tipo === 'admin' || usuarioActualGlobal.tipo === 'maestro');
+        }
+
+        function renderVistaInicio(tienePermisos) {
+            const txtBienvenida = globalDatosSistema.textoBienvenidos || '¡Bienvenido a nuestra plataforma! Nos alegra mucho tenerte aquí. Explora nuestro contenido y descubre todo lo que tenemos para ti con la mejor experiencia visual.';
+            const txtObjetivo = globalDatosSistema.textoObjetivo || 'Nuestro objetivo es brindar un espacio accesible, informativo y útil para toda nuestra comunidad, facilitando el intercambio de conocimientos y recursos académicos.';
+            
+            return `
+                <div class="space-y-6">
+                    <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+                        <h2 class="text-xl font-bold text-blue-600 mb-2 border-b border-slate-100 pb-2 flex justify-between items-center">
+                            Bienvenidos
+                            ${tienePermisos ? `<button onclick="editarTextoGlobal('textoBienvenidos', 'Edita el texto de Bienvenidos:')" class="text-xs bg-slate-100 hover:bg-blue-50 text-blue-600 px-3 py-1 rounded-lg transition"><i class="fa-solid fa-edit mr-1"></i> Editar</button>` : ''}
+                        </h2>
+                        <p class="text-slate-600 leading-relaxed">${txtBienvenida}</p>
+                    </div>
+
+                    <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+                        <h2 class="text-xl font-bold text-blue-600 mb-2 border-b border-slate-100 pb-2 flex justify-between items-center">
+                            Objetivo
+                            ${tienePermisos ? `<button onclick="editarTextoGlobal('textoObjetivo', 'Edita el texto de Objetivo:')" class="text-xs bg-slate-100 hover:bg-blue-50 text-blue-600 px-3 py-1 rounded-lg transition"><i class="fa-solid fa-edit mr-1"></i> Editar</button>` : ''}
+                        </h2>
+                        <p class="text-slate-600 leading-relaxed">${txtObjetivo}</p>
+                    </div>
+
+                    <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 text-center">
+                        <h3 class="text-xl font-bold text-blue-600 mb-4">Galería de la Comunidad</h3>
+                        <div class="flex items-center justify-center gap-4">
+                            <button onclick="cambiarImagenGaleria(-1)" class="bg-blue-600 hover:bg-blue-700 text-white w-11 h-11 rounded-full flex items-center justify-center shadow-md transition shrink-0"><i class="fa-solid fa-chevron-left"></i></button>
+                            <div class="flex gap-4 overflow-hidden py-2 justify-center flex-1 max-w-xl">
+                                ${globalGaleriaImagenes.length === 0 ? '<p class="text-slate-400">Sin imágenes disponibles</p>' : ''}
+                                ${globalGaleriaImagenes.map((img, idx) => {
+                                    const realIdx = (indiceGaleria + idx) % globalGaleriaImagenes.length;
+                                    if (idx < 3) return `<div class="w-56 h-40 rounded-xl overflow-hidden shadow-md border border-slate-200 shrink-0 bg-slate-50 flex items-center justify-center"><img src="${globalGaleriaImagenes[realIdx]}" class="w-full h-full object-cover"></div>`;
+                                    return '';
+                                }).join('')}
+                            </div>
+                            <button onclick="cambiarImagenGaleria(1)" class="bg-blue-600 hover:bg-blue-700 text-white w-11 h-11 rounded-full flex items-center justify-center shadow-md transition shrink-0"><i class="fa-solid fa-chevron-right"></i></button>
+                        </div>
+                        ${tienePermisos ? `
+                            <div class="mt-6 flex justify-center gap-3">
+                                <button onclick="agregarImagenPrompt()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-medium transition shadow-sm"><i class="fa-solid fa-plus mr-1.5"></i> Agregar Imagen</button>
+                                <button onclick="eliminarImagenActual()" class="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl font-medium transition shadow-sm"><i class="fa-solid fa-trash mr-1.5"></i> Eliminar Imagen</button>
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        async function editarTextoGlobal(claveTexto, mensajePrompt) {
+            if (!tienePermisosAutorizados()) {
+                alert('No tienes permisos para realizar esta acción.');
+                return;
+            }
+            
+            const valorActual = globalDatosSistema[claveTexto] || '';
+            const nuevoTexto = prompt(mensajePrompt, valorActual);
+            
+            if (nuevoTexto !== null && nuevoTexto.trim() !== '') {
+                const textoLimpio = nuevoTexto.trim();
+                
+                // Actualizamos localmente el objeto global
+                globalDatosSistema[claveTexto] = textoLimpio;
+                
+                if (supabaseClient) {
+                    // Vinculamos de forma estricta la clave exacta con su nuevo valor en Supabase
+                    const { error } = await supabaseClient
+                        .from('sistema')
+                        .upsert([
+                            { clave: claveTexto, valor: textoLimpio }
+                        ], { onConflict: 'clave' });
+
+                    if (error) {
+                        alert('Error al actualizar en Supabase: ' + error.message);
+                        return;
+                    }
+                }
+                
+                guardarTodoLocal();
+                render();
+                alert(`¡El texto de "${claveTexto}" se actualizó correctamente en la base de datos!`);
+            }
+        }
+
+        function cambiarSeccion(seccion) {
+            seccionActiva = seccion;
+            drawerAbierto = false;
+            render();
+        }
+
+        function cambiarImagenGaleria(dir) {
+            if (globalGaleriaImagenes.length === 0) return;
+            indiceGaleria = (indiceGaleria + dir + globalGaleriaImagenes.length) % globalGaleriaImagenes.length;
+            render();
+        }
+
+       async function agregarImagenPrompt() {
+    if (!tienePermisosAutorizados()) return;
+
+    // Creamos un selector de archivos invisible de forma automática al hacer clic
+    const inputF = document.createElement('input');
+    inputF.type = 'file';
+    inputF.accept = 'image/*';
+    inputF.click();
+
+    // Esperamos a que el usuario elija su foto
+    inputF.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        // Subimos la foto a Supabase Storage con tu función global
+        const urlSubida = await subirImagenASupabase(file);
+        if (!urlSubida) return;
+
+        // Guardamos la URL resultante en la base de datos
+        if (supabaseClient) {
+            const { error } = await supabaseClient.from('galeria_imagenes').insert([{ url_imagen: urlSubida }]);
+            if (error) {
+                alert('Error al guardar la imagen en Supabase: ' + error.message);
+                return;
+            }
+            await cargarGaleriaDeSupabase();
+            alert("¡Imagen agregada al carrusel con éxito!");
+        } else {
+            globalGaleriaImagenes.push(urlSubida);
+            guardarTodoLocal();
+            render();
+            alert("¡Imagen agregada al carrusel con éxito!");
+        }
+    };
+}
+
+        async function eliminarImagenActual() {
+    if (!tienePermisosAutorizados()) return;
+    if (globalGaleriaImagenes.length === 0) return;
+
+    const urlAEliminar = globalGaleriaImagenes[indiceGaleria];
+
+    if (!confirm("¿Estás seguro de eliminar esta imagen del carrusel y del almacenamiento?")) return;
+
+    if (supabaseClient) {
+        try {
+            // 1. Extraer el nombre del archivo de la URL pública de Supabase
+            // La URL suele ser algo como: .../storage/v1/object/public/imagenes/nombre_archivo.jpg
+            const partesUrl = urlAEliminar.split('/');
+            const nombreArchivo = partesUrl[partesUrl.length - 1];
+
+            if (nombreArchivo) {
+                // Borrar físicamente el archivo del bucket 'imagenes'
+                const { error: errorStorage } = await supabaseClient.storage
+                    .from('imagenes')
+                    .remove([nombreArchivo]);
+
+                if (errorStorage) {
+                    console.warn("Aviso al borrar del storage: " + errorStorage.message);
+                }
+            }
+
+            // 2. Borrar el registro de la tabla galeria_imagenes
+            const { error: errorDb } = await supabaseClient
+                .from('galeria_imagenes')
+                .delete()
+                .eq('url_imagen', urlAEliminar);
+
+            if (errorDb) {
+                alert('Error al eliminar de la base de datos: ' + errorDb.message);
+                return;
+            }
+
+            await cargarGaleriaDeSupabase();
+            alert("¡Imagen eliminada correctamente del carrusel y del storage!");
+
+        } catch (err) {
+            alert("Ocurrió un error inesperado al eliminar: " + err.message);
+        }
+    } else {
+        // Modo local
+        globalGaleriaImagenes.splice(indiceGaleria, 1);
+        guardarTodoLocal();
+        if (indiceGaleria >= globalGaleriaImagenes.length) indiceGaleria = 0;
+        render();
+    }
+}
+
+        function renderVistaRegistroPlantas(tienePermisos) {
+            const lista = Array.isArray(globalRegistrosPlantas) ? globalRegistrosPlantas : [];
+            return `
+                <div class="space-y-4">
+                    <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                        <div>
+                            <h2 class="text-xl font-bold text-blue-600">Registro de plantas</h2>
+                            <p class="text-slate-600 text-sm mt-1">${tienePermisos ? 'Administra el seguimiento botánico. Presiona cualquier fila para desplegar y editar.' : 'Modo de consulta. Presiona cualquier fila para ver las características.'}</p>
+                        </div>
+                        ${tienePermisos ? `<button onclick="abrirModalPlanta(null)" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-medium transition shadow-sm shrink-0"><i class="fa-solid fa-plus mr-1.5"></i> Agregar Planta</button>` : ''}
+                    </div>
+                    ${lista.length === 0 ? '<div class="bg-white p-10 rounded-2xl text-center text-slate-400 border border-slate-200 shadow-sm">Aún no hay plantas registradas en el sistema.</div>' : lista.map((planta, index) => renderAcordeonPlanta(planta, index, tienePermisos)).join('')}
+                </div>
+            `;
+        }
+
+        function renderAcordeonPlanta(planta, index, tienePermisos) {
+            let botonesAccionHTML = '';
+            if (tienePermisos) {
+                botonesAccionHTML = `
+                    <div class="pt-4 flex justify-end space-x-3 border-t border-slate-200 mt-4">
+                        <button onclick="abrirModalPlanta(${index})" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-semibold transition shadow-sm"><i class="fa-solid fa-edit mr-1"></i> Editar Registro</button>
+                        <button onclick="eliminarPlanta(${index})" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl text-xs font-semibold transition shadow-sm"><i class="fa-solid fa-trash mr-1"></i> Eliminar</button>
+                    </div>
+                `;
+            }
+            const fotoHTML = planta.urlFoto ? `
+                <div class="mb-4 w-full h-48 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center">
+                    <img src="${planta.urlFoto}" alt="Foto de ${planta.nombreClave}" class="w-full h-full object-cover">
+                </div>
+            ` : '';
+
+            return `
+                <div class="border border-slate-200 rounded-2xl bg-white shadow-sm overflow-hidden transition hover:border-blue-300 mb-3">
+                    <details class="group">
+                        <summary class="flex items-center justify-between p-5 cursor-pointer hover:bg-slate-50 transition list-none">
+                            <div class="flex items-center space-x-4">
+                                <span class="bg-emerald-100 text-emerald-800 p-3 rounded-2xl text-xl flex items-center justify-center"><i class="fa-solid fa-seedling"></i></span>
+                                <div>
+                                    <h3 class="font-bold text-slate-800 text-lg">${planta.nombreClave}</h3>
+                                    <p class="text-xs text-slate-500 mt-0.5">Altura: ${planta.alturaTallo} ${planta.unidadAltura} | Longitud: ${planta.longitudTallo} ${planta.unidadLongitud} | Hojas: ${planta.conteoHojas}</p>
+                                </div>
+                            </div>
+                            <span class="transition group-open:rotate-180 bg-slate-100 w-8 h-8 rounded-full flex items-center justify-center"><i class="fa-solid fa-chevron-down text-slate-500 text-xs"></i></span>
+                        </summary>
+                        <div class="p-6 border-t border-slate-100 bg-slate-50/50 space-y-3 text-sm">
+                            ${fotoHTML}
+                            <div class="flex"><span class="w-48 font-semibold text-slate-700">Nombre clave único:</span> <span class="text-slate-600">${planta.nombreClave}</span></div>
+                            <div class="flex"><span class="w-48 font-semibold text-slate-700">Altura del tallo:</span> <span class="text-slate-600">${planta.alturaTallo} ${planta.unidadAltura}</span></div>
+                            <div class="flex"><span class="w-48 font-semibold text-slate-700">Longitud del tallo:</span> <span class="text-slate-600">${planta.longitudTallo} ${planta.unidadLongitud}</span></div>
+                            <div class="flex"><span class="w-48 font-semibold text-slate-700">Colorimetría:</span> <span class="text-slate-600">${planta.colorimetria}</span></div>
+                            <div class="flex"><span class="w-48 font-semibold text-slate-700">Conteo de hojas:</span> <span class="text-slate-600">${planta.conteoHojas} hojas</span></div>
+                            ${botonesAccionHTML}
+                        </div>
+                    </details>
+                </div>
+            `;
+        }
+
+        function abrirModalPlanta(index) {
+            if (!tienePermisosAutorizados()) return;
+            plantaEditandoIndex = (index !== null && index !== undefined) ? index : null;
+            modalPlantaAbierto = true;
+            render();
+        }
+
+        function seleccionarColorSugerido(color) {
+            const inputColor = document.getElementById('p-color');
+            if (inputColor) inputColor.value = color;
+        }
+
+        function renderModalPlanta() {
+            const p = (plantaEditandoIndex !== null && globalRegistrosPlantas[plantaEditandoIndex]) ? globalRegistrosPlantas[plantaEditandoIndex] : {
+                nombreClave: '', alturaTallo: 0, unidadAltura: 'cm', longitudTallo: 0, unidadLongitud: 'cm', colorimetria: 'Verde intenso', conteoHojas: 0, urlFoto: ''
+            };
+            const esEdicion = plantaEditandoIndex !== null;
+            const coloresSugeridos = ['Verde intenso', 'Verde brillante', 'Verde claro', 'Amarillento', 'Rojizo / Púrpura', 'Marrón / Seco'];
+            
+            return `
+                <div class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 overflow-y-auto max-h-[90vh]">
+                        <h3 class="text-lg font-bold text-slate-800 mb-4">${esEdicion ? 'Editar Registro de Planta' : 'Nueva Planta'}</h3>
+                        <div class="space-y-3">
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Nombre clave único *</label>
+                                <input type="text" id="p-nombre" value="${p.nombreClave}" placeholder="Ej: PLT-002-GIRASOL" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                            </div>
+                            <div class="flex gap-2">
+                                <div class="flex-1">
+                                    <label class="text-xs font-semibold text-slate-600 mb-1 block">Altura del tallo</label>
+                                    <input type="number" step="any" min="0" id="p-altura" value="${p.alturaTallo}" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                                </div>
+                                <div class="w-24">
+                                    <label class="text-xs font-semibold text-slate-600 mb-1 block">Unidad</label>
+                                    <select id="p-unid-altura" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                                        <option value="mm" ${p.unidadAltura === 'mm' ? 'selected' : ''}>mm</option>
+                                        <option value="cm" ${p.unidadAltura === 'cm' ? 'selected' : ''}>cm</option>
+                                        <option value="m" ${p.unidadAltura === 'm' ? 'selected' : ''}>m</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="flex gap-2">
+                                <div class="flex-1">
+                                    <label class="text-xs font-semibold text-slate-600 mb-1 block">Longitud del tallo</label>
+                                    <input type="number" step="any" min="0" id="p-longitud" value="${p.longitudTallo}" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                                </div>
+                                <div class="w-24">
+                                    <label class="text-xs font-semibold text-slate-600 mb-1 block">Unidad</label>
+                                    <select id="p-unid-long" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                                        <option value="mm" ${p.unidadLongitud === 'mm' ? 'selected' : ''}>mm</option>
+                                        <option value="cm" ${p.unidadLongitud === 'cm' ? 'selected' : ''}>cm</option>
+                                        <option value="m" ${p.unidadLongitud === 'm' ? 'selected' : ''}>m</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Colorimetría observada</label>
+                                <input type="text" id="p-color" value="${p.colorimetria}" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                                <div class="flex flex-wrap gap-1.5 mt-2">
+                                    ${coloresSugeridos.map(c => `<button type="button" onclick="seleccionarColorSugerido('${c}')" class="text-xs bg-slate-100 hover:bg-emerald-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200 transition font-medium">${c}</button>`).join('')}
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 block">Foto de la planta (Sube un archivo o pega una URL):</label>
+<input type="file" id="p-archivo" accept="image/*" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 mb-2">
+<input type="text" id="p-foto" placeholder="https://ejemplo.com/foto.jpg" class="w-full border border-slate-300 rounded-lg p-2 text-sm">
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">URL de la foto de la planta</label>
+                                <input type="text" id="p-foto" value="${p.urlFoto || ''}" placeholder="https://ejemplo.com/foto.jpg" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                            </div>
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Conteo de hojas</label>
+                                <input type="number" min="0" id="p-hojas" value="${p.conteoHojas}" class="w-full border border-slate-300 rounded-xl p-2.5 text-sm">
+                            </div>
+                        </div>
+                        <div class="mt-6 flex justify-end gap-2">
+                            <button onclick="modalPlantaAbierto=false; render()" class="bg-slate-200 hover:bg-slate-300 px-4 py-2.5 rounded-xl text-sm font-medium transition">Cancelar</button>
+                            <button onclick="guardarPlanta()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-sm">Guardar Cambios</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        async function guardarPlanta() {
+            if (!tienePermisosAutorizados()) return;
+            const nombre = document.getElementById('p-nombre').value.trim();
+            const inputArchivo = document.getElementById('p-archivo');
+    let urlFotoFinal = document.getElementById('p-foto').value.trim();
+
+    if (inputArchivo && inputArchivo.files.length > 0) {
+        // Subimos la foto a Supabase Storage usando tu función global
+        const urlSubida = await subirImagenASupabase(inputArchivo.files[0]);
+        if (!urlSubida) return; // Si falla, se detiene
+        urlFotoFinal = urlSubida;
+    }
+            const altura = parseFloat(document.getElementById('p-altura').value);
+            const unidadAltura = document.getElementById('p-unid-altura').value;
+            const longitud = parseFloat(document.getElementById('p-longitud').value);
+            const unidadLongitud = document.getElementById('p-unid-long').value;
+            const color = document.getElementById('p-color').value.trim() || 'Sin especificar';
+            const urlFoto = urlFotoFinal;
+            const hojas = parseInt(document.getElementById('p-hojas').value, 10);
+
+            if (!nombre) { alert('El nombre clave único es obligatorio.'); return; }
+            if (isNaN(altura) || altura < 0 || isNaN(longitud) || longitud < 0 || isNaN(hojas) || hojas < 0) {
+                alert('Ingresa valores numéricos válidos mayores o iguales a 0.'); return;
+            }
+
+            const registroNuevo = { 
+                nombre_clave: nombre, 
+                altura_tallo: altura, 
+                unidad_altura: unidadAltura, 
+                longitud_tallo: longitud, 
+                unidad_longitud: unidadLongitud, 
+                colorimetria: color, 
+                conteo_hojas: hojas, 
+                url_foto: urlFoto 
+            };
+
+            if (supabaseClient) {
+                // Verificamos si ya existe el registro en la base de datos
+                const { data: existente } = await supabaseClient
+                    .from('plantas')
+                    .select('nombre_clave')
+                    .eq('nombre_clave', nombre)
+                    .maybeSingle();
+
+                let error;
+                if (existente) {
+                    // Si ya existe, actualizamos
+                    const res = await supabaseClient
+                        .from('plantas')
+                        .update(registroNuevo)
+                        .eq('nombre_clave', nombre);
+                    error = res.error;
+                } else {
+                    // Si no existe, insertamos uno nuevo
+                    const res = await supabaseClient
+                        .from('plantas')
+                        .insert([registroNuevo]);
+                    error = res.error;
+                }
+
+                if (error) {
+                    alert('Error al guardar en Supabase: ' + error.message);
+                    return;
+                }
+                modalPlantaAbierto = false;
+                plantaEditandoIndex = null;
+                await cargarPlantasDeSupabase();
+            } else {
+                // MODO PRUEBA LOCAL
+                if (plantaEditandoIndex !== null) {
+                    globalRegistrosPlantas[plantaEditandoIndex] = {
+                        nombreClave: nombre, alturaTallo: altura, unidadAltura, longitudTallo: longitud, unidadLongitud, colorimetria: color, conteoHojas: hojas, urlFoto
+                    };
+                } else {
+                    const existenteIdx = globalRegistrosPlantas.findIndex(p => p.nombreClave.toLowerCase() === nombre.toLowerCase());
+                    if (existenteIdx >= 0) {
+                        globalRegistrosPlantas[existenteIdx] = {
+                            nombreClave: nombre, alturaTallo: altura, unidadAltura, longitudTallo: longitud, unidadLongitud, colorimetria: color, conteoHojas: hojas, urlFoto
+                        };
+                    } else {
+                        globalRegistrosPlantas.push({
+                            nombreClave: nombre, alturaTallo: altura, unidadAltura, longitudTallo: longitud, unidadLongitud, colorimetria: color, conteoHojas: hojas, urlFoto
+                        });
+                    }
+                }
+                guardarTodoLocal();
+                modalPlantaAbierto = false;
+                plantaEditandoIndex = null;
+                render();
+            }
+        }
+
+        async function eliminarPlanta(index) {
+            if (!tienePermisosAutorizados()) return;
+            const planta = globalRegistrosPlantas[index];
+            if (planta && confirm(`¿Estás seguro de eliminar el registro "${planta.nombreClave}"?`)) {
+                if (supabaseClient) {
+                    const { error } = await supabaseClient.from('plantas').delete().eq('nombre_clave', planta.nombreClave);
+                    if (error) {
+                        alert('Error al eliminar de Supabase: ' + error.message);
+                        return;
+                    }
+                    await cargarPlantasDeSupabase();
+                } else {
+                    globalRegistrosPlantas.splice(index, 1);
+                    guardarTodoLocal();
+                    render();
+                }
+            }
+        }
+
+        // ==========================================
+        // CONFIGURACIÓN DE USUARIO Y ROLES
+        // ==========================================
+        function obtenerJerarquia(rol) {
+            if (rol === 'maestro') return 3;
+            if (rol === 'admin') return 2;
+            return 1;
+        }
+
+        function verificarCambioRolConfig() {
+            const nuevoRol = document.getElementById('cfg-rol').value;
+            const rolActual = usuarioActualGlobal.tipo;
+            const seccionCodigo = document.getElementById('seccionCodigoRolConfig');
+            if (obtenerJerarquia(nuevoRol) > obtenerJerarquia(rolActual)) {
+                seccionCodigo.classList.remove('hidden');
+                document.getElementById('labelCodigoRolConfig').textContent = `Ingresa el código requerido para subir a ${nuevoRol.toUpperCase()}:`;
+            } else {
+                seccionCodigo.classList.add('hidden');
+                document.getElementById('inputCodigoRolConfig').value = '';
+            }
+        }
+
+        function renderModalConfig() {
+            return `
+                <div class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 overflow-y-auto max-h-[90vh]">
+                        <h3 class="text-lg font-bold text-slate-800 mb-4"><i class="fas fa-gear mr-2"></i>Configuración de Cuentas</h3>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Correo actual:</label>
+                                <input type="text" disabled value="${usuarioActualGlobal.correo}" class="w-full border border-slate-200 bg-slate-50 rounded-lg p-2.5 text-slate-600 text-sm">
+                            </div>
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Nueva contraseña (opcional):</label>
+                                <input type="password" id="cfg-pass1" placeholder="Mínimo 6 caracteres" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+                            </div>
+                            <div>
+                                <input type="password" id="cfg-pass2" placeholder="Repite la nueva contraseña" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+                            </div>
+                            <div>
+                                <label class="text-xs font-semibold text-slate-600 mb-1 block">Cambiar Rol / Nivel:</label>
+                                <select id="cfg-rol" onchange="verificarCambioRolConfig()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+                                    <option value="visitante" ${usuarioActualGlobal.tipo === 'visitante' ? 'selected' : ''}>Visitante</option>
+                                    <option value="maestro" ${usuarioActualGlobal.tipo === 'maestro' ? 'selected' : ''}>Maestro</option>
+                                    <option value="admin" ${usuarioActualGlobal.tipo === 'admin' ? 'selected' : ''}>Administrador</option>
+                                </select>
+                            </div>
+
+                            <div id="seccionCodigoRolConfig" class="hidden">
+                                <label id="labelCodigoRolConfig" class="text-xs font-semibold text-amber-600 mb-1 block">Ingresa el código de acceso</label>
+                                <input type="text" id="inputCodigoRolConfig" placeholder="Código de acceso" class="w-full border border-amber-300 rounded-lg p-2.5 text-sm bg-amber-50">
+                            </div>
+
+                            <!-- APARTADO EXCLUSIVO PARA EL MAESTRO: Códigos Globales -->
+                            ${usuarioActualGlobal.tipo === 'maestro' ? `
+                            <div class="mt-4 p-3 bg-indigo-50 border border-indigo-200 rounded-xl space-y-3">
+                                <div>
+                                    <label class="text-xs font-bold text-indigo-800 mb-1 block"><i class="fas fa-shield-alt mr-1"></i>Código Global de Administrador</label>
+                                    <input type="text" id="cfg-nuevo-codigo-admin" value="${globalDatosSistema.codigoAdmin || ''}" placeholder="Nuevo código de admin" class="w-full border border-indigo-300 rounded-lg p-2 text-sm bg-white">
+                                </div>
+                                <div>
+                                    <label class="text-xs font-bold text-indigo-800 mb-1 block"><i class="fas fa-key mr-1"></i>Código Global de Maestro</label>
+                                    <input type="text" id="cfg-nuevo-codigo-maestro" value="${globalDatosSistema.codigoMaestro || ''}" placeholder="Nuevo código de maestro" class="w-full border border-indigo-300 rounded-lg p-2 text-sm bg-white">
+                                    <small class="text-[11px] text-indigo-600 mt-1 block">Precaución: Este código otorga acceso al rol maestro.</small>
+                                </div>
+                            </div>
+                            ` : ''}
+
+                        </div>
+                        <div class="flex justify-end gap-2 mt-6">
+                            <button onclick="modalConfigAbierto = false; render();" class="px-4 py-2 border border-slate-300 rounded-xl text-sm font-medium hover:bg-slate-50">Cancelar</button>
+                            <button onclick="guardarConfiguracion()" class="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-medium hover:bg-emerald-700">Guardar Cambios</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        async function guardarConfiguracion() {
+            const p1 = document.getElementById('cfg-pass1').value.trim();
+            const p2 = document.getElementById('cfg-pass2').value.trim();
+            const nuevoRol = document.getElementById('cfg-rol').value;
+            const codigoIngresado = document.getElementById('inputCodigoRolConfig') ? document.getElementById('inputCodigoRolConfig').value.trim() : '';
+
+            // 1. Contraseña del usuario actual
+            if (p1) {
+                if (p1.length < 6) { alert('La contraseña debe tener al menos 6 caracteres'); return; }
+                if (p1 !== p2) { alert('Las contraseñas no coinciden'); return; }
+                if (supabaseClient) {
+                    await supabaseClient.from('usuarios').update({ contrasena: p1 }).eq('email', usuarioActualGlobal.correo);
+                } else {
+                    const userLocal = usuariosLocales.find(u => u.email === usuarioActualGlobal.correo);
+                    if (userLocal) userLocal.contrasena = p1;
+                }
+            }
+
+            // 2. REGLA EXCLUSIVA DEL MAESTRO: Actualizar códigos globales en la tabla 'sistema'
+            if (usuarioActualGlobal.tipo === 'maestro') {
+                const inputAdminField = document.getElementById('cfg-nuevo-codigo-admin');
+                const inputMaestroField = document.getElementById('cfg-nuevo-codigo-maestro');
+
+                if (supabaseClient) {
+                    if (inputAdminField && inputAdminField.value.trim() !== '') {
+                        const nuevoAdmin = inputAdminField.value.trim();
+                        globalDatosSistema.codigoAdmin = nuevoAdmin;
+                        await supabaseClient.from('sistema').upsert([{ clave: 'codigoAdmin', valor: nuevoAdmin }], { onConflict: 'clave' });
+                    }
+
+                    if (inputMaestroField && inputMaestroField.value.trim() !== '') {
+                        const nuevoMaestro = inputMaestroField.value.trim();
+                        globalDatosSistema.codigoMaestro = nuevoMaestro;
+                        await supabaseClient.from('sistema').upsert([{ clave: 'codigoMaestro', valor: nuevoMaestro }], { onConflict: 'clave' });
+                    }
+                }
+            }
+
+            // 3. Cambio de rol / nivel de usuario actual (usando el código de maestro de la base de datos)
+            if (usuarioActualGlobal.tipo !== nuevoRol) {
+                if (obtenerJerarquia(nuevoRol) > obtenerJerarquia(usuarioActualGlobal.tipo)) {
+                    let codigoEsperado = '';
+                    if (nuevoRol === 'maestro') codigoEsperado = globalDatosSistema.codigoMaestro;
+                    if (nuevoRol === 'admin') codigoEsperado = globalDatosSistema.codigoAdmin;
+                    if (codigoIngresado !== codigoEsperado) {
+                        alert(`Código incorrecto para subir al rol ${nuevoRol.toUpperCase()}`);
+                        return;
+                    }
+                }
+                usuarioActualGlobal.tipo = nuevoRol;
+                if (supabaseClient) {
+                    await supabaseClient.from('usuarios').update({ rol: nuevoRol }).eq('email', usuarioActualGlobal.correo);
+                } else {
+                    const userLocal = usuariosLocales.find(u => u.email === usuarioActualGlobal.correo);
+                    if (userLocal) userLocal.rol = nuevoRol;
+                }
+            }
+
+            alert(`Configuración actualizada con éxito`);
+            guardarTodoLocal();
+            modalConfigAbierto = false;
+            render();
+        }
+
+        function cerrarSesion() {
+            usuarioActualGlobal = null;
+            sessionStorage.removeItem('usuarioActual');
+            modalConfigAbierto = false;
+            drawerAbierto = false;
+            seccionActiva = 'inicio';
+            pasoAcceso = 0;
+            render();
+        }
+
+        // ==========================================
+        // INICIALIZACIÓN
+        // ==========================================
+        window.onload = async function() {
+            await cargarConfiguracionSistema();
+            await cargarGaleriaDeSupabase();
+            if (usuarioActualGlobal) {
+                await cargarPlantasDeSupabase();
+            } else {
+                render();
+            }
+        };
+    </script>
+</body>
+</html>
